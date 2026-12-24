@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.venv-build/
+dist/
+build/triage_malware/
+*.log
+triage_malware_*.txt
+triage_malware_*.json

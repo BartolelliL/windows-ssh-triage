@@ -1,0 +1,65 @@
+name: Build Windows 10 Triage EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build-win10-x64:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12 (x64, compatibile Windows 10)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: "x64"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-build.txt
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Build single-file EXE (onefile)
+        shell: pwsh
+        env:
+          TRIAGE_BUILD_MODE: onefile
+        run: pyinstaller --clean --noconfirm build/triage_malware.spec
+
+      - name: Build portable folder bundle (onedir)
+        shell: pwsh
+        env:
+          TRIAGE_BUILD_MODE: onedir
+        run: |
+          pyinstaller --clean --noconfirm build/triage_malware.spec
+          Compress-Archive -Path dist/triage_malware_win10_portable -DestinationPath dist/triage_malware_win10_portable.zip -Force
+
+      - name: Smoke test compiled EXE on Windows
+        shell: pwsh
+        run: |
+          .\dist\triage_malware_win10.exe --help
+          .\dist\triage_malware_win10.exe --no-elevate --no-pause --days 1 --max-recent 5 --out "$env:TEMP\ci_smoke_report.txt"
+          Get-Content "$env:TEMP\ci_smoke_report.txt" -TotalCount 35
+
+      - name: Compute SHA-256 checksums
+        shell: pwsh
+        run: |
+          Get-FileHash dist/triage_malware_win10.exe, dist/triage_malware_win10_portable.zip -Algorithm SHA256 |
+            Format-Table -AutoSize | Out-String | Set-Content dist/SHA256SUMS.txt -Encoding utf8
+          Get-Content dist/SHA256SUMS.txt
+
+      - name: Upload Windows 10 EXE artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: win10-malware-triage-exe
+          path: |
+            dist/triage_malware_win10.exe
+            dist/triage_malware_win10_portable.zip
+            dist/SHA256SUMS.txt
+          retention-days: 30
