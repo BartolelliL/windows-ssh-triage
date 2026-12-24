@@ -23,7 +23,11 @@ from triage.win_lnk import (
     _LNK_CLSID,
     parse_lnk_bytes,
 )
-from triage.win_persistence import _parse_task_xml
+from triage.win_persistence import (
+    LEGIT_DEFENDER_PLATFORM_RE,
+    MS_FOLDER_HIGH_RISK_RE,
+    _parse_task_xml,
+)
 from triage.win_processes import analyze_processes
 from triage.win_recent_files import scan_directory_recent
 from triage.win_security import decode_security_center_state
@@ -121,6 +125,20 @@ class TestTriageSuite(unittest.TestCase):
         self.assertEqual(len(parsed["actions"]), 2)
         self.assertEqual(parsed["actions"][0]["execute"], "powershell.exe")
         self.assertEqual(parsed["actions"][1]["type"], "ComHandler")
+        # Inbox Windows rundll32 system32 task must NOT match MS_FOLDER_HIGH_RISK_RE
+        self.assertIsNone(
+            MS_FOLDER_HIGH_RISK_RE.search(r"%windir%\system32\rundll32.exe bfe.dll,BfeOnServiceStartTypeChange")
+        )
+        # Encoded PowerShell task hidden in \Microsoft\Windows\ MUST match
+        self.assertIsNotNone(
+            MS_FOLDER_HIGH_RISK_RE.search(r"powershell.exe -w hidden -enc AAAA")
+        )
+        # Signed Defender platform service path must be recognized as legitimate Defender dir
+        self.assertIsNotNone(
+            LEGIT_DEFENDER_PLATFORM_RE.match(
+                r"C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.26110.10-0\MsMpEng.exe"
+            )
+        )
 
     def test_process_analysis_and_alerts(self) -> None:
         def fake_verify(path: str) -> SignatureInfo:

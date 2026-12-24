@@ -27,6 +27,15 @@ SUSPICIOUS_EXEC_RE = re.compile(
     r"(powershell|pwsh|cmd\.exe|wscript|cscript|mshta|rundll32|regsvr32|certutil|bitsadmin)",
     re.IGNORECASE,
 )
+MS_FOLDER_HIGH_RISK_RE = re.compile(
+    r"(powershell|pwsh|wscript|cscript|mshta|certutil|bitsadmin|-enc\b|-encodedcommand|"
+    r"frombase64|downloadstring|invoke-webrequest|\biex\b|http://|https://|bypass)",
+    re.IGNORECASE,
+)
+LEGIT_DEFENDER_PLATFORM_RE = re.compile(
+    r"^C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\",
+    re.IGNORECASE,
+)
 
 
 def _inspect_command_target(cmd: str) -> dict[str, Any]:
@@ -525,18 +534,22 @@ def _collect_scheduled_tasks(report: TriageReport) -> list[dict[str, Any]]:
                         for a in parsed["actions"]
                     )
 
-                    # Include all non-\Microsoft\Windows\ tasks PLUS suspicious MS-folder tasks!
-                    ms_suspicious = is_ms_win and (
-                        is_suspicious_path(actions_text) or bool(SUSPICIOUS_EXEC_RE.search(actions_text))
-                    )
-                    if is_ms_win and not ms_suspicious:
-                        continue
-
+                    # Include all non-\Microsoft\Windows\ tasks PLUS genuinely suspicious MS-folder tasks
                     exec_targets = [
                         _inspect_command_target(a.get("execute", ""))
                         for a in parsed["actions"]
                         if a["type"] == "Exec" and a.get("execute")
                     ]
+                    has_unsigned_target = any(
+                        tg["exists"] and tg["is_valid_sig"] is False for tg in exec_targets
+                    )
+                    ms_suspicious = is_ms_win and (
+                        is_suspicious_path(actions_text)
+                        or bool(MS_FOLDER_HIGH_RISK_RE.search(actions_text))
+                        or has_unsigned_target
+                    )
+                    if is_ms_win and not ms_suspicious:
+                        continue
                     entry = {
                         "path": tpath,
                         "name": str(t.Name),
@@ -595,16 +608,21 @@ def _collect_scheduled_tasks(report: TriageReport) -> list[dict[str, Any]]:
                         )
                         for a in parsed["actions"]
                     )
-                    ms_suspicious = is_ms_win and (
-                        is_suspicious_path(actions_text) or bool(SUSPICIOUS_EXEC_RE.search(actions_text))
-                    )
-                    if is_ms_win and not ms_suspicious:
-                        continue
                     exec_targets = [
                         _inspect_command_target(a.get("execute", ""))
                         for a in parsed["actions"]
                         if a["type"] == "Exec" and a.get("execute")
                     ]
+                    has_unsigned_target = any(
+                        tg["exists"] and tg["is_valid_sig"] is False for tg in exec_targets
+                    )
+                    ms_suspicious = is_ms_win and (
+                        is_suspicious_path(actions_text)
+                        or bool(MS_FOLDER_HIGH_RISK_RE.search(actions_text))
+                        or has_unsigned_target
+                    )
+                    if is_ms_win and not ms_suspicious:
+                        continue
                     entry = {
                         "path": rel,
                         "name": fname,
@@ -845,7 +863,14 @@ def _collect_services(report: TriageReport) -> list[dict[str, Any]]:
             }
             services.append(entry)
 
-            if SUSPICIOUS_EXEC_RE.search(bin_path) or is_suspicious_path(target["executable"]):
+            is_legit_defender_platform = (
+                bool(LEGIT_DEFENDER_PLATFORM_RE.match(target["executable"] or ""))
+                and target["is_valid_sig"] is True
+                and "microsoft" in (target["signature"] or "").lower()
+            )
+            if not is_legit_defender_platform and (
+                SUSPICIOUS_EXEC_RE.search(bin_path) or is_suspicious_path(target["executable"])
+            ):
                 report.add_alert(
                     "CRITICAL" if target["is_valid_sig"] is False else "HIGH",
                     "Persistenza / Servizi",
